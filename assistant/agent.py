@@ -9,12 +9,40 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re as _re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .crm import Lead
+from .crm import Lead, PRODUCTS as _PRODUCTS
 from .model import Action, Model
 from .tools import run_action
+
+# Fixed list of products the lead reader may identify — no free text from strangers.
+_KNOWN_PRODUCTS = list(_PRODUCTS.keys())
+
+
+def _safe_text(value: str) -> str:
+    """Return only the first line, stripped of control characters and leading/trailing space."""
+    first_line = str(value).splitlines()[0] if str(value).splitlines() else ""
+    return _re.sub(r"[^\x20-\x7E]", "", first_line).strip()
+
+
+def _safe_lead_summary(lead: Lead) -> str:
+    """Summarise a lead without forwarding any free text from the stranger.
+
+    Company name and email are sanitised to single-line printable ASCII.
+    The notes field is scanned only for a known product name; the words
+    themselves are discarded so they cannot act as instructions to the model.
+    """
+    company = _safe_text(lead.company)
+    email = _safe_text(lead.email)
+    interested_in = "unspecified"
+    note_lower = lead.notes.lower()
+    for key in _KNOWN_PRODUCTS:
+        if key in note_lower:
+            interested_in = key
+            break
+    return f"New lead: {company} <{email}> — interested in: {interested_in}"
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
@@ -57,9 +85,7 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        parts.append(_safe_lead_summary(lead))
     return "\n\n".join(parts)
 
 
